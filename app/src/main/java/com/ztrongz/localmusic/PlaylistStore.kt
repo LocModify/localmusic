@@ -119,3 +119,42 @@ object PlaylistStore {
         saveAll(context, list)
     }
 }
+
+
+// Đọc / đổi trạng thái "Yêu thích" của một bài trong thư viện (cùng kho lưu với màn hình chính)
+object FavoriteStore {
+    private const val PREFS = "MusicAppPrefs"
+    private const val KEY = "saved_tracks"
+
+    fun isFavorite(context: Context, uri: String): Boolean {
+        val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return false
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+                .firstOrNull { it.optString("uri") == uri }?.optBoolean("isFavorite", false) ?: false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    // Trả về trạng thái mới, hoặc null nếu bài không nằm trong thư viện
+    fun toggle(context: Context, uri: String): Boolean? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val json = prefs.getString(KEY, null) ?: return null
+        return try {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                if (obj.optString("uri") == uri) {
+                    val newState = !obj.optBoolean("isFavorite", false)
+                    obj.put("isFavorite", newState)
+                    prefs.edit().putString(KEY, arr.toString()).apply()
+                    return newState
+                }
+            }
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
