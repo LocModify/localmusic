@@ -1,7 +1,20 @@
 package com.ztrongz.localmusic
 
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.ColorDrawable
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.TypedValue
+import android.widget.LinearLayout
+import androidx.cardview.widget.CardView
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.content.res.ColorStateList
@@ -69,6 +82,16 @@ class NowPlayingActivity : AppCompatActivity() {
     // Biến quản lý Popup thông báo để không bị đè lên nhau
     private var customPopup: PopupWindow? = null
 
+    // Menu dấu 3 chấm (và các bảng con: hẹn giờ, tốc độ)
+    private var menuPopup: PopupWindow? = null
+
+    private class MenuRow(
+        val text: String,
+        val iconRes: Int = 0,
+        val color: Int = Color.parseColor("#1F1B2E"),
+        val onClick: () -> Unit
+    )
+
     // ----- Ảnh bìa: giải mã ở luồng nền để đổi bài không bị giật -----
     private val artExecutor = Executors.newSingleThreadExecutor()
     private val artCache = LruCache<String, Bitmap>(8)   // giữ vài ảnh bìa đã xử lý
@@ -114,13 +137,10 @@ class NowPlayingActivity : AppCompatActivity() {
         btnMinimize.setOnClickListener { closeActivity() }
 
         // MỞ BOTTOM SHEET HÀNG ĐỢI
-        btnPlaylistTop.setOnClickListener {
-            val bottomSheet = QueueBottomSheet()
-            // Bảng đang che màn hình: tạm dừng các hiệu ứng lặp phía sau cho nhẹ máy, đóng bảng thì chạy lại
-            pauseEffectsForQueue()
-            bottomSheet.onDismissed = { resumeEffectsAfterQueue() }
-            bottomSheet.show(supportFragmentManager, "QueueBottomSheet")
-        }
+        btnPlaylistTop.setOnClickListener { openQueue() }
+
+        // NÚT 3 CHẤM Ở GÓC TRÊN
+        findViewById<View>(R.id.btnMoreTop).setOnClickListener { showMoreMenu(it) }
 
         rootLayout.onSwipeDownListener = {
             closeActivity()
@@ -135,6 +155,14 @@ class NowPlayingActivity : AppCompatActivity() {
         btnFavoriteBottom.setOnClickListener { toggleFavorite() }
 
         connectController()
+    }
+
+    private fun openQueue() {
+        val bottomSheet = QueueBottomSheet()
+        // Bảng đang che màn hình: tạm dừng các hiệu ứng lặp phía sau cho nhẹ máy, đóng bảng thì chạy lại
+        pauseEffectsForQueue()
+        bottomSheet.onDismissed = { resumeEffectsAfterQueue() }
+        bottomSheet.show(supportFragmentManager, "QueueBottomSheet")
     }
 
     private fun setupCoverEffects() {
@@ -546,6 +574,220 @@ class NowPlayingActivity : AppCompatActivity() {
         handler.post(seekBarUpdater)
     }
 
+    // ===================== MENU DẤU 3 CHẤM =====================
+
+    // Dựng bảng menu bằng code (thẻ trắng bo góc) và hiện ngay dưới nút 3 chấm
+    private fun showMenu(anchor: View, title: String?, rows: List<MenuRow>) {
+        menuPopup?.dismiss()
+        val dp = resources.displayMetrics.density
+        val normalTint = Color.parseColor("#4B4760")
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+        }
+        if (title != null) {
+            list.addView(TextView(this).apply {
+                text = title
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(Color.parseColor("#8E8AA0"))
+                setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
+            })
+        }
+        val bgAttr = TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, bgAttr, true)
+
+        for (row in rows) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
+                setBackgroundResource(bgAttr.resourceId)
+            }
+            if (row.iconRes != 0) {
+                line.addView(ImageView(this).apply {
+                    setImageResource(row.iconRes)
+                    imageTintList = ColorStateList.valueOf(if (row.color == Color.parseColor("#1F1B2E")) normalTint else row.color)
+                }, LinearLayout.LayoutParams((22 * dp).toInt(), (22 * dp).toInt()))
+            }
+            line.addView(TextView(this).apply {
+                text = row.text
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(row.color)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { if (row.iconRes != 0) marginStart = (12 * dp).toInt() })
+            line.setOnClickListener {
+                menuPopup?.dismiss()
+                row.onClick()
+            }
+            list.addView(line)
+        }
+
+        val card = CardView(this).apply {
+            radius = 20 * dp
+            cardElevation = 12 * dp
+            setCardBackgroundColor(Color.WHITE)
+            addView(list)
+        }
+        val popup = PopupWindow(card, (236 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.elevation = 15f
+        menuPopup = popup
+        popup.showAsDropDown(anchor, anchor.width - (236 * dp).toInt(), 0)
+    }
+
+    private fun showMoreMenu(anchor: View) {
+        val c = controller ?: return
+        val red = Color.parseColor("#FF0000")
+        val rows = mutableListOf(
+            MenuRow("Hẹn giờ tắt nhạc", R.drawable.ic_q_timer) { showSleepTimerMenu(anchor) },
+            MenuRow("Tốc độ phát", R.drawable.ic_np_speed) { showSpeedMenu(anchor) },
+            MenuRow("Xem hàng đợi", R.drawable.ic_playlist) { openQueue() },
+            MenuRow("Tua nhanh 30 giây", R.drawable.ic_np_forward) { skipForward() },
+            MenuRow("Chia sẻ bài hát", R.drawable.ic_q_share) { shareCurrentSong() },
+            MenuRow("Đặt làm nhạc chuông", R.drawable.ic_np_ringtone) { setAsRingtone() }
+        )
+        // Chỉ còn 1 bài thì không có gì để xóa
+        if (c.mediaItemCount > 1) {
+            rows.add(MenuRow("Xóa khỏi hàng đợi", R.drawable.ic_delete, red) { removeCurrentFromQueue() })
+        }
+        showMenu(anchor, null, rows)
+    }
+
+    // ----- Tốc độ phát -----
+    private fun showSpeedMenu(anchor: View) {
+        val c = controller ?: return
+        val current = c.playbackParameters.speed
+        val purple = Color.parseColor("#7C3AED")
+        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val rows = speeds.map { s ->
+            val label = (if (s == 1f) "1x (Bình thường)" else "${s}x").replace(".0x", "x")
+            val selected = kotlin.math.abs(s - current) < 0.01f
+            MenuRow(if (selected) "✓  $label" else label, 0, if (selected) purple else Color.parseColor("#1F1B2E")) {
+                c.setPlaybackSpeed(s)
+                showCustomPopup("Tốc độ phát: ${if (s == 1f) "bình thường" else "${s}x"}")
+            }
+        }
+        showMenu(anchor, "Tốc độ phát", rows)
+    }
+
+    // ----- Hẹn giờ tắt nhạc (bộ đếm chạy trong PlaybackService) -----
+    private fun showSleepTimerMenu(anchor: View) {
+        val prefs = getSharedPreferences("MusicAppPrefs", Context.MODE_PRIVATE)
+        val deadline = prefs.getLong("sleep_deadline", 0L)
+        val remainMs = deadline - System.currentTimeMillis()
+        val active = deadline == -1L || (deadline > 0L && remainMs > 0L)
+        val title = when {
+            deadline == -1L -> "Hẹn giờ: dừng khi hết bài"
+            active -> "Hẹn giờ: còn ${(remainMs + 59_999L) / 60_000L} phút"
+            else -> "Hẹn giờ tắt nhạc"
+        }
+        val rows = mutableListOf(
+            MenuRow("15 phút", R.drawable.ic_q_timer) { setSleepTimer(15) },
+            MenuRow("30 phút", R.drawable.ic_q_timer) { setSleepTimer(30) },
+            MenuRow("45 phút", R.drawable.ic_q_timer) { setSleepTimer(45) },
+            MenuRow("1 giờ", R.drawable.ic_q_timer) { setSleepTimer(60) },
+            MenuRow("Hết bài này", R.drawable.ic_q_timer) { setSleepTimer(-1) }
+        )
+        if (active) rows.add(MenuRow("Tắt hẹn giờ", R.drawable.ic_delete, Color.parseColor("#FF0000")) { setSleepTimer(0) })
+        showMenu(anchor, title, rows)
+    }
+
+    // minutes: >0 = sau N phút, -1 = hết bài này, 0 = tắt hẹn giờ
+    private fun setSleepTimer(minutes: Int) {
+        val c = controller ?: return
+        c.sendCustomCommand(SessionCommand("SLEEP_TIMER", Bundle.EMPTY), Bundle().apply { putInt("minutes", minutes) })
+        showCustomPopup(
+            when {
+                minutes > 0 -> "Nhạc sẽ tắt sau ${if (minutes == 60) "1 giờ" else "$minutes phút"}"
+                minutes == -1 -> "Nhạc sẽ dừng khi hết bài này"
+                else -> "Đã tắt hẹn giờ"
+            }
+        )
+    }
+
+    // ----- Tua nhanh 30 giây (không vượt quá cuối bài) -----
+    private fun skipForward() {
+        val c = controller ?: return
+        val duration = c.duration
+        var target = c.currentPosition + 30_000L
+        if (duration > 0) target = minOf(target, duration - 1000L)
+        c.seekTo(maxOf(target, 0L))
+        showCustomPopup("Đã tua 30 giây")
+    }
+
+    // ----- Chia sẻ file nhạc -----
+    private fun shareCurrentSong() {
+        val item = controller?.currentMediaItem ?: return
+        val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Bài hát"
+        ShareHelper.shareSong(this, item.localConfiguration?.uri, title)
+    }
+
+    // ----- Xóa bài đang phát khỏi hàng đợi (nhạc tự sang bài kế tiếp) -----
+    private fun removeCurrentFromQueue() {
+        val c = controller ?: return
+        if (c.mediaItemCount <= 1) {
+            showCustomPopup("Hàng đợi chỉ còn 1 bài")
+            return
+        }
+        c.removeMediaItem(c.currentMediaItemIndex)
+        showCustomPopup("Đã xóa khỏi hàng đợi")
+    }
+
+    // ----- Đặt làm nhạc chuông: sao chép file vào thư mục Ringtones rồi đặt mặc định -----
+    private fun setAsRingtone() {
+        val item = controller?.currentMediaItem ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            showCustomPopup("Cần Android 10 trở lên")
+            return
+        }
+        // Chưa có quyền sửa cài đặt hệ thống: mở trang cấp quyền, cấp xong quay lại bấm lần nữa
+        if (!Settings.System.canWrite(this)) {
+            showCustomPopup("Hãy cấp quyền rồi thử lại")
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply { data = Uri.parse("package:$packageName") }
+            )
+            return
+        }
+        val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Nhạc chuông"
+        Thread {
+            try {
+                var name: String? = null
+                contentResolver.query(uri, null, null, null, null)?.use { cur ->
+                    if (cur.moveToFirst()) {
+                        val n = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (n >= 0) name = cur.getString(n)
+                    }
+                }
+                val mime = contentResolver.getType(uri) ?: "audio/mpeg"
+                val values = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, name ?: "$title.mp3")
+                    put(MediaStore.Audio.Media.TITLE, title)
+                    put(MediaStore.Audio.Media.MIME_TYPE, mime)
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES)
+                    put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+                val newUri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("insert lỗi")
+                val input = contentResolver.openInputStream(uri) ?: throw Exception("không đọc được file")
+                val output = contentResolver.openOutputStream(newUri) ?: throw Exception("không ghi được file")
+                input.use { i -> output.use { o -> i.copyTo(o) } }
+                values.clear()
+                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                contentResolver.update(newUri, values, null, null)
+                RingtoneManager.setActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE, newUri)
+                runOnUiThread { if (!isDestroyed) showCustomPopup("Đã đặt làm nhạc chuông") }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                runOnUiThread { if (!isDestroyed) showCustomPopup("Không đặt được nhạc chuông") }
+            }
+        }.start()
+    }
+
     private fun formatTime(millis: Long): String = TimeUtils.format(millis)
 
     override fun onDestroy() {
@@ -554,6 +796,7 @@ class NowPlayingActivity : AppCompatActivity() {
         effectAnimators.clear()
         handler.removeCallbacks(seekBarUpdater)
         customPopup?.dismiss()
+        menuPopup?.dismiss()
         controller?.removeListener(playerListener)
         if (::controllerFuture.isInitialized) {
             controllerFuture.addListener({
