@@ -2,6 +2,9 @@ package com.ztrongz.localmusic
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -20,10 +23,56 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
 
+    // ----- Hẹn giờ tắt nhạc -----
+    // Thời điểm hết giờ lưu ở SharedPreferences("sleep_deadline"): 0 = không hẹn, -1 = dừng khi hết bài, >0 = mốc thời gian (ms)
+    private val sleepHandler = Handler(Looper.getMainLooper())
+    private var sleepRunnable: Runnable? = null
+    private var sleepAtEnd = false
+
+    private fun saveSleepDeadline(value: Long) {
+        getSharedPreferences("MusicAppPrefs", MODE_PRIVATE).edit().putLong("sleep_deadline", value).apply()
+    }
+
+    private fun cancelSleepTimer() {
+        sleepRunnable?.let { sleepHandler.removeCallbacks(it) }
+        sleepRunnable = null
+        if (sleepAtEnd) {
+            sleepAtEnd = false
+            // trả lại cách dừng cuối bài theo chế độ lặp: lặp tắt = dừng sau mỗi bài
+            exoPlayer?.let { it.pauseAtEndOfMediaItems = it.repeatMode == Player.REPEAT_MODE_OFF }
+        }
+        saveSleepDeadline(0L)
+    }
+
+    private fun setSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        val player = exoPlayer ?: return
+        when {
+            minutes > 0 -> {
+                val delayMs = minutes * 60_000L
+                val run = Runnable {
+                    player.pause()
+                    sleepRunnable = null
+                    saveSleepDeadline(0L)
+                }
+                sleepRunnable = run
+                sleepHandler.postDelayed(run, delayMs)
+                saveSleepDeadline(System.currentTimeMillis() + delayMs)
+            }
+            minutes == -1 -> {
+                // Dừng đúng lúc hết bài hiện tại (không phát sang bài kế)
+                sleepAtEnd = true
+                player.pauseAtEndOfMediaItems = true
+                saveSleepDeadline(-1L)
+            }
+        }
+    }
+
     companion object {
         private const val ACTION_SET_PAUSE_AT_END = "SET_PAUSE_AT_END"
         private const val ACTION_SHUFFLE = "ACTION_SHUFFLE"
         private const val ACTION_REPEAT = "ACTION_REPEAT"
+        private const val ACTION_SLEEP_TIMER = "SLEEP_TIMER"   // args: minutes (>0 = sau N phút, -1 = hết bài này, 0 = tắt hẹn giờ)
     }
 
     override fun onCreate() {
@@ -84,6 +133,18 @@ class PlaybackService : MediaSessionService() {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 updateAllControllers()
             }
+
+            // Hết bài rồi tạm dừng (do hẹn giờ "hết bài này") => xong việc hẹn giờ
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (sleepAtEnd && !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    cancelSleepTimer()
+                }
+            }
+
+            // Người dùng tự chuyển bài khi đang chờ "hết bài này" => hủy hẹn giờ cho đỡ nhầm
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                if (sleepAtEnd) cancelSleepTimer()
+            }
         })
 
         val session = MediaSession.Builder(this, sessionPlayer)
@@ -94,6 +155,7 @@ class PlaybackService : MediaSessionService() {
                 ): MediaSession.ConnectionResult {
                     val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(SessionCommand(ACTION_SET_PAUSE_AT_END, Bundle.EMPTY))
+                        .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY))
                         .add(SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY))
                         .add(SessionCommand(ACTION_REPEAT, Bundle.EMPTY))
                         .build()
@@ -118,6 +180,9 @@ class PlaybackService : MediaSessionService() {
                         ACTION_SET_PAUSE_AT_END -> {
                             val pause = args.getBoolean("pause")
                             exoPlayer?.pauseAtEndOfMediaItems = pause
+                        }
+                        ACTION_SLEEP_TIMER -> {
+                            setSleepTimer(args.getInt("minutes", 0))
                         }
                         ACTION_SHUFFLE -> {
                             session.player.shuffleModeEnabled = !session.player.shuffleModeEnabled
@@ -183,6 +248,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        sleepRunnable?.let { sleepHandler.removeCallbacks(it) }
+        saveSleepDeadline(0L)
         exoPlayer?.release()
         exoPlayer = null
         mediaSession?.release()
