@@ -14,6 +14,30 @@
         android:orientation="vertical"
         android:padding="8dp">
 
+        <LinearLayout
+            android:id="@+id/btnQoTimer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_q_timer" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Hẹn giờ tắt nhạc"
+                android:textColor="#1F1B2E"
+                android:textSize="15sp" />
+        </LinearLayout>
+
         <!-- Sắp xếp danh sách -->
         <LinearLayout
             android:id="@+id/btnQoSort"
@@ -60,6 +84,30 @@
                 android:layout_marginStart="12dp"
                 android:fontFamily="sans-serif-medium"
                 android:text="Lưu danh sách phát"
+                android:textColor="#1F1B2E"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnQoAddFolder"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_q_save" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Thêm vào thư mục có sẵn"
                 android:textColor="#1F1B2E"
                 android:textSize="15sp" />
         </LinearLayout>
