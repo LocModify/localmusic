@@ -30,7 +30,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.ScrollView
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -204,6 +208,14 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         popup.elevation = 15f
 
+        popupView.findViewById<View>(R.id.btnQoTimer).setOnClickListener {
+            popup.dismiss()
+            showSleepTimerPanel()
+        }
+        popupView.findViewById<View>(R.id.btnQoAddFolder).setOnClickListener {
+            popup.dismiss()
+            showAddQueueToFolder()
+        }
         popupView.findViewById<View>(R.id.btnQoSort).setOnClickListener {
             popup.dismiss()
             showSortDialog()
@@ -256,6 +268,16 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
         }
 
         val container = v.findViewById<ViewGroup>(R.id.panelRows)
+        // Danh sách dài (nhiều thư mục) thì cho cuộn thay vì tràn khỏi màn hình
+        run {
+            val parent = container.parent as ViewGroup
+            val idx = parent.indexOfChild(container)
+            parent.removeView(container)
+            val scroll = ScrollView(requireContext())
+            scroll.isVerticalScrollBarEnabled = false
+            scroll.addView(container)
+            parent.addView(scroll, idx, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         for (row in rows) {
             val tv = layoutInflater.inflate(R.layout.item_queue_menu_row, container, false) as TextView
             tv.text = row.text
@@ -288,13 +310,15 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
                 PanelRow("Tên bài hát (A → Z)", iconRes = R.drawable.ic_qs_alpha) { sortQueue(0) },
                 PanelRow("Ca sĩ (A → Z)", iconRes = R.drawable.ic_qs_person) { sortQueue(1) },
                 PanelRow("Thời lượng (ngắn → dài)", iconRes = R.drawable.ic_qs_time_up) { sortQueue(2) },
-                PanelRow("Thời lượng (dài → ngắn)", iconRes = R.drawable.ic_qs_time_down) { sortQueue(3) }
+                PanelRow("Thời lượng (dài → ngắn)", iconRes = R.drawable.ic_qs_time_down) { sortQueue(3) },
+                PanelRow("Xáo trộn hàng đợi", iconRes = R.drawable.ic_qs_shuffle) { sortQueue(4) },
+                PanelRow("Đảo ngược thứ tự", iconRes = R.drawable.ic_qs_reverse) { sortQueue(5) }
             )
         )
     }
 
     // Lưu toàn bộ hàng đợi thành một thư mục (hiện ở tab "Thư mục" ngoài màn hình chính)
-    private fun showSavePlaylistDialog() {
+    private fun showSavePlaylistDialog(onlyUris: List<String>? = null) {
         val c = controller ?: return
         if (c.mediaItemCount == 0) {
             Toast.makeText(requireContext(), "Danh sách phát đang trống", Toast.LENGTH_SHORT).show()
@@ -322,7 +346,7 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
                 Toast.makeText(requireContext(), "Hãy nhập tên thư mục", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val uris = (0 until c.mediaItemCount).mapNotNull {
+            val uris = onlyUris ?: (0 until c.mediaItemCount).mapNotNull {
                 c.getMediaItemAt(it).localConfiguration?.uri?.toString()
             }
             // Tên trùng: báo lỗi, không lưu, giữ nguyên hộp thoại để đặt tên khác
@@ -336,12 +360,14 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
         dialog.show()
     }
 
-    // Menu dấu 3 chấm cạnh từng bài trong hàng đợi: chia sẻ file nhạc
+    // Menu dấu 3 chấm cạnh từng bài trong hàng đợi
     private fun showRowMenu(index: Int, anchor: View) {
         val c = controller ?: return
         if (index !in 0 until c.mediaItemCount) return
         val item = c.getMediaItemAt(index)
+        val uri = item.localConfiguration?.uri
         val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Bài hát"
+        val isCurrent = index == c.currentMediaItemIndex
 
         val popupView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_queue_row_menu, null)
         val popup = PopupWindow(
@@ -353,13 +379,222 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         popup.elevation = 15f
 
+        // Yêu thích: đổi icon + chữ theo trạng thái hiện tại
+        val isFav = uri != null && FavoriteStore.isFavorite(requireContext(), uri.toString())
+        popupView.findViewById<ImageView>(R.id.ivRowHeart)
+            .setImageResource(if (isFav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
+        popupView.findViewById<TextView>(R.id.tvRowFavorite).text = if (isFav) "Bỏ yêu thích" else "Yêu thích"
+
+        // Bài đang phát thì không cần "Phát tiếp theo"
+        if (isCurrent) popupView.findViewById<View>(R.id.btnRowPlayNext).visibility = View.GONE
+
+        popupView.findViewById<View>(R.id.btnRowPlayNext).setOnClickListener {
+            popup.dismiss()
+            playNext(index)
+        }
+        popupView.findViewById<View>(R.id.btnRowAddFolder).setOnClickListener {
+            popup.dismiss()
+            showAddSongToFolder(uri)
+        }
+        popupView.findViewById<View>(R.id.btnRowFavorite).setOnClickListener {
+            popup.dismiss()
+            if (uri == null) return@setOnClickListener
+            when (FavoriteStore.toggle(requireContext(), uri.toString())) {
+                true -> Toast.makeText(requireContext(), "Đã thêm vào Yêu thích", Toast.LENGTH_SHORT).show()
+                false -> Toast.makeText(requireContext(), "Đã bỏ khỏi Yêu thích", Toast.LENGTH_SHORT).show()
+                null -> Toast.makeText(requireContext(), "Bài này không có trong thư viện", Toast.LENGTH_SHORT).show()
+            }
+        }
         popupView.findViewById<View>(R.id.btnRowShare).setOnClickListener {
             popup.dismiss()
-            ShareHelper.shareSong(requireContext(), item.localConfiguration?.uri, title)
+            ShareHelper.shareSong(requireContext(), uri, title)
+        }
+        popupView.findViewById<View>(R.id.btnRowInfo).setOnClickListener {
+            popup.dismiss()
+            showSongInfo(item)
+        }
+        popupView.findViewById<View>(R.id.btnRowRemove).setOnClickListener {
+            popup.dismiss()
+            removeFromQueue(index)
         }
 
         popupView.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         popup.showAsDropDown(anchor, anchor.width - popupView.measuredWidth, 0)
+    }
+
+    // Đưa bài lên ngay sau bài đang phát
+    private fun playNext(index: Int) {
+        val c = controller ?: return
+        val cur = c.currentMediaItemIndex
+        if (index == cur) return
+        // bài ở trước bài đang phát: sau khi rút ra, bài đang phát lùi 1 vị trí nên đích là cur
+        val target = if (index > cur) cur + 1 else cur
+        if (index == target) {
+            Toast.makeText(requireContext(), "Bài này đã là bài kế tiếp", Toast.LENGTH_SHORT).show()
+            return
+        }
+        c.moveMediaItem(index, target)
+        updateUI(scrollToCurrent = false)
+        Toast.makeText(requireContext(), "Sẽ phát tiếp theo", Toast.LENGTH_SHORT).show()
+    }
+
+    // Xóa 1 bài khỏi hàng đợi (xóa bài đang phát thì nhạc tự sang bài kế tiếp)
+    private fun removeFromQueue(index: Int) {
+        val c = controller ?: return
+        if (c.mediaItemCount <= 1) {
+            Toast.makeText(requireContext(), "Hàng đợi chỉ còn 1 bài, không thể xóa", Toast.LENGTH_SHORT).show()
+            return
+        }
+        c.removeMediaItem(index)
+        updateUI(scrollToCurrent = false)
+        Toast.makeText(requireContext(), "Đã xóa khỏi hàng đợi", Toast.LENGTH_SHORT).show()
+    }
+
+    // ===== Chọn thư mục: danh sách thư mục có sẵn (+ dòng "Thư mục mới…" nếu có onNew) =====
+    private fun showFolderPicker(title: String, onNew: (() -> Unit)?, onPick: (String) -> Unit) {
+        val folders = PlaylistStore.getAll(requireContext())
+        val rows = mutableListOf<PanelRow>()
+        if (onNew != null) {
+            rows.add(PanelRow("Thư mục mới…", Color.parseColor("#7C3AED"), R.drawable.ic_f_add_song) { onNew() })
+        }
+        folders.forEach { f ->
+            rows.add(PanelRow(f.name, iconRes = R.drawable.ic_q_save) { onPick(f.name) })
+        }
+        if (rows.isEmpty()) {
+            Toast.makeText(requireContext(), "Chưa có thư mục nào. Hãy dùng \"Lưu danh sách phát\" trước", Toast.LENGTH_LONG).show()
+            return
+        }
+        showPanel(title = title, rows = rows)
+    }
+
+    // Thêm 1 bài vào thư mục có sẵn (hoặc tạo thư mục mới chỉ có bài này)
+    private fun showAddSongToFolder(uri: Uri?) {
+        if (uri == null) {
+            Toast.makeText(requireContext(), "Không tìm thấy file nhạc", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uriStr = uri.toString()
+        showFolderPicker("Thêm vào thư mục", onNew = { showSavePlaylistDialog(listOf(uriStr)) }) { name ->
+            val added = PlaylistStore.addSongs(requireContext(), name, listOf(uriStr))
+            val msg = if (added > 0) "Đã thêm vào \"$name\"" else "Bài này đã có trong thư mục"
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Thêm cả hàng đợi vào 1 thư mục có sẵn (bài đã có thì bỏ qua)
+    private fun showAddQueueToFolder() {
+        val c = controller ?: return
+        val uris = (0 until c.mediaItemCount).mapNotNull { c.getMediaItemAt(it).localConfiguration?.uri?.toString() }
+        if (uris.isEmpty()) {
+            Toast.makeText(requireContext(), "Danh sách phát đang trống", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showFolderPicker("Thêm vào thư mục", onNew = null) { name ->
+            val added = PlaylistStore.addSongs(requireContext(), name, uris)
+            val msg = if (added > 0) "Đã thêm $added bài vào \"$name\"" else "Các bài này đã có trong thư mục"
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ===== Hẹn giờ tắt nhạc (bộ đếm chạy trong PlaybackService nên đóng bảng / thoát app vẫn có tác dụng) =====
+    private fun showSleepTimerPanel() {
+        val prefs = requireContext().getSharedPreferences("MusicAppPrefs", android.content.Context.MODE_PRIVATE)
+        val deadline = prefs.getLong("sleep_deadline", 0L)
+        val remainMs = deadline - System.currentTimeMillis()
+        val title = when {
+            deadline == -1L -> "Hẹn giờ: dừng khi hết bài"
+            deadline > 0L && remainMs > 0L -> "Hẹn giờ: còn ${(remainMs + 59_999L) / 60_000L} phút"
+            else -> "Hẹn giờ tắt nhạc"
+        }
+        val rows = mutableListOf(
+            PanelRow("15 phút", iconRes = R.drawable.ic_q_timer) { setSleepTimer(15) },
+            PanelRow("30 phút", iconRes = R.drawable.ic_q_timer) { setSleepTimer(30) },
+            PanelRow("45 phút", iconRes = R.drawable.ic_q_timer) { setSleepTimer(45) },
+            PanelRow("1 giờ", iconRes = R.drawable.ic_q_timer) { setSleepTimer(60) },
+            PanelRow("Hết bài này", iconRes = R.drawable.ic_q_timer) { setSleepTimer(-1) }
+        )
+        if (deadline == -1L || (deadline > 0L && remainMs > 0L)) {
+            rows.add(PanelRow("Tắt hẹn giờ", Color.parseColor("#FF0000"), R.drawable.ic_qd_one) { setSleepTimer(0) })
+        }
+        showPanel(title = title, rows = rows)
+    }
+
+    // minutes: >0 = sau N phút, -1 = hết bài này, 0 = tắt hẹn giờ
+    private fun setSleepTimer(minutes: Int) {
+        val c = controller ?: return
+        c.sendCustomCommand(SessionCommand("SLEEP_TIMER", Bundle.EMPTY), Bundle().apply { putInt("minutes", minutes) })
+        val msg = when {
+            minutes > 0 -> "Nhạc sẽ tắt sau ${if (minutes == 60) "1 giờ" else "$minutes phút"}"
+            minutes == -1 -> "Nhạc sẽ dừng khi hết bài này"
+            else -> "Đã tắt hẹn giờ"
+        }
+        Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+    }
+
+    // ===== Thông tin bài hát =====
+    private fun showSongInfo(item: MediaItem) {
+        val ctx = requireContext()
+        val uri = item.localConfiguration?.uri
+        var fileName: String? = null
+        var size = -1L
+        if (uri != null) {
+            try {
+                ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
+                    if (cur.moveToFirst()) {
+                        val n = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val s = cur.getColumnIndex(OpenableColumns.SIZE)
+                        if (n >= 0) fileName = cur.getString(n)
+                        if (s >= 0 && !cur.isNull(s)) size = cur.getLong(s)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val mime = uri?.let { ctx.contentResolver.getType(it) }
+        val ext = fileName?.substringAfterLast('.', "")?.uppercase().orEmpty()
+
+        val durMs = item.mediaMetadata.durationMs ?: 0L
+        val totalSec = durMs / 1000
+        val duration = if (totalSec >= 3600)
+            String.format("%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+        else String.format("%02d:%02d", totalSec / 60, totalSec % 60)
+
+        val sizeText = when {
+            size < 0 -> "Không rõ"
+            size >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", size / 1024f / 1024f)
+            else -> "${size / 1024} KB"
+        }
+
+        val info = listOf(
+            "Tên bài" to (item.mediaMetadata.title?.toString() ?: "Không rõ"),
+            "Ca sĩ" to (item.mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Không rõ"),
+            "Thời lượng" to duration,
+            "Định dạng" to (ext.ifEmpty { mime ?: "Không rõ" }),
+            "Dung lượng" to sizeText,
+            "Tên file" to (fileName ?: "Không rõ")
+        )
+
+        val view = LayoutInflater.from(ctx).inflate(R.layout.dialog_song_info, null)
+        val dialog = AlertDialog.Builder(ctx).setView(view).create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        val rowsLayout = view.findViewById<ViewGroup>(R.id.infoRows)
+        val density = resources.displayMetrics.density
+        for ((label, value) in info) {
+            rowsLayout.addView(TextView(ctx).apply {
+                text = label
+                textSize = 12f
+                setTextColor(Color.parseColor("#8E8AA0"))
+                setPadding(0, (8 * density).toInt(), 0, 0)
+            })
+            rowsLayout.addView(TextView(ctx).apply {
+                text = value
+                textSize = 15f
+                setTextColor(Color.parseColor("#1F1B2E"))
+                setTextIsSelectable(true)
+            })
+        }
+        view.findViewById<View>(R.id.btnInfoClose).setOnClickListener { dialog.dismiss() }
+        dialog.show()
     }
 
     // Bảng "Xóa": xóa bài này / xóa nhiều / xóa tất cả
@@ -423,7 +658,9 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
                 collator.compare(a.mediaMetadata.artist?.toString() ?: "", b.mediaMetadata.artist?.toString() ?: "")
             }
             2 -> mirror.sortedBy { it.mediaMetadata.durationMs ?: 0L }
-            else -> mirror.sortedByDescending { it.mediaMetadata.durationMs ?: 0L }
+            3 -> mirror.sortedByDescending { it.mediaMetadata.durationMs ?: 0L }
+            4 -> mirror.shuffled()          // xáo trộn thật sự thứ tự trong danh sách
+            else -> mirror.reversed()       // đảo ngược: bài cuối thành bài đầu
         }
 
         for (i in sorted.indices) {
@@ -434,7 +671,12 @@ class QueueBottomSheet : BottomSheetDialogFragment() {
             }
         }
         updateUI(scrollToCurrent = true)
-        Toast.makeText(requireContext(), "Đã sắp xếp danh sách", Toast.LENGTH_SHORT).show()
+        val msg = when (mode) {
+            4 -> "Đã xáo trộn hàng đợi"
+            5 -> "Đã đảo ngược thứ tự"
+            else -> "Đã sắp xếp danh sách"
+        }
+        Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
     }
 
     // Gửi danh sách uri đang có trong hàng đợi sang để màn hình chọn đánh dấu "Đã có"
