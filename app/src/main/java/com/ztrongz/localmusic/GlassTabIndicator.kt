@@ -42,14 +42,17 @@ class GlassTabIndicator(
 
     private fun place(index: Int) {
         val chip = chips[index]
-        if (chip.width == 0) return
+        if (chip.width == 0 || chip.height == 0) return
         baseWidth = chip.width.toFloat()
         val lp = indicator.layoutParams
-        if (lp.width != chip.width) {
+        if (lp.width != chip.width || lp.height != chip.height) {
             lp.width = chip.width
+            lp.height = chip.height
             indicator.layoutParams = lp
         }
         indicator.pivotX = 0f
+        indicator.pivotY = chip.height / 2f
+        indicator.translationY = chip.top.toFloat()
         apply(chip.left.toFloat(), chip.right.toFloat(), 1f)
         placed = true
     }
