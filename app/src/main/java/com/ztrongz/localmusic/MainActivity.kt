@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.TransitionDrawable          // MỚI (kính lỏng)
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -24,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator           // MỚI (kính lỏng)
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.PopupWindow
@@ -72,6 +74,10 @@ class MainActivity : AppCompatActivity() {
     // Tab hiện tại: 0 = Tất cả, 1 = Yêu thích, 2 = Thư mục (vuốt trái/phải để đổi tab)
     private var currentTab = 0
     private var isSwitching = false
+
+    // MỚI (kính lỏng): viên kính trượt giữa các chip tab
+    private lateinit var tabGlass: GlassTabIndicator
+
     // Trạng thái kéo (vuốt) ngang trên danh sách
     private var swipeTracking = false     // đang theo dõi cú chạm bắt đầu trong vùng danh sách
     private var swipeDragging = false     // đã khóa là vuốt ngang -> danh sách đi theo ngón tay
@@ -183,6 +189,11 @@ class MainActivity : AppCompatActivity() {
         setupReorder()
 
         setupCategoryChips()
+        // MỚI (kính lỏng): khởi tạo viên kính trượt cho 4 chip
+        tabGlass = GlassTabIndicator(
+            binding.chipIndicator,
+            listOf(binding.chipAll, binding.chipFav, binding.chipFolder, binding.chipRecent)
+        )
         setupSearchBar()
 
         binding.miniPlayerLayout.setOnClickListener {
@@ -258,10 +269,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ĐÃ SỬA (kính lỏng): thêm hiệu ứng nở + viền kính tím khi ô tìm kiếm được focus
     private fun setupSearchBar() {
         binding.etSearch.doAfterTextChanged { text ->
             currentQuery = text.toString().trim()
             filterAndShowSongs()
+        }
+
+        val glass = binding.searchBar.background as? TransitionDrawable
+        var glassOn = false
+        binding.etSearch.setOnFocusChangeListener { _, focused ->
+            if (focused == glassOn) return@setOnFocusChangeListener
+            glassOn = focused
+
+            // Nền kính chuyển sang viền tím phát sáng
+            if (focused) glass?.startTransition(240) else glass?.reverseTransition(240)
+
+            // Thanh search "nở" ra có độ nảy
+            binding.searchBar.animate()
+                .scaleX(if (focused) 1.025f else 1f)
+                .scaleY(if (focused) 1.08f else 1f)
+                .setDuration(380)
+                .setInterpolator(OvershootInterpolator(2.2f))
+                .start()
+
+            // Icon kính lúp nghiêng + phóng nhẹ
+            binding.ivSearchIcon.animate()
+                .rotation(if (focused) -14f else 0f)
+                .scaleX(if (focused) 1.18f else 1f)
+                .scaleY(if (focused) 1.18f else 1f)
+                .setDuration(320)
+                .setInterpolator(OvershootInterpolator(2f))
+                .start()
         }
     }
 
@@ -627,18 +666,18 @@ class MainActivity : AppCompatActivity() {
         popup.showAsDropDown(anchor, anchor.width - popupView.measuredWidth - 16, 0)
     }
 
-    // Tô sáng chip đang chọn, các chip còn lại về trạng thái thường
+    // ĐÃ SỬA (kính lỏng): chỉ đổi màu chữ, còn nền do viên kính GlassTabIndicator trượt tới chip mới
     private fun highlightChip(active: View) {
-        listOf(binding.chipAll, binding.chipFav, binding.chipFolder).forEach { chip ->
+        val chips = listOf(binding.chipAll, binding.chipFav, binding.chipFolder, binding.chipRecent)
+        chips.forEach { chip ->
             val isActive = chip === active
-            chip.setBackgroundResource(if (isActive) R.drawable.bg_category_active else R.drawable.bg_category_inactive)
-            if (chip is TextView) {
-                chip.setTextColor(if (isActive) Color.WHITE else Color.parseColor("#1F1B2E"))
-                chip.compoundDrawableTintList = ContextCompat.getColorStateList(
-                    this, if (isActive) android.R.color.white else android.R.color.black
-                )
-            }
+            // (đã XÓA chip.setBackgroundResource(...) — viên kính lo phần nền)
+            chip.setTextColor(if (isActive) Color.WHITE else Color.parseColor("#1F1B2E"))
+            chip.compoundDrawableTintList = ContextCompat.getColorStateList(
+                this, if (isActive) android.R.color.white else android.R.color.black
+            )
         }
+        tabGlass.select(chips.indexOf(active))   // viên kính trượt tới chip mới
     }
 
     private fun filterAndShowSongs() {
