@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Viên kính tím trong suốt: nền gradient + vệt sáng phía trên + viền sáng 1dp -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Thân kính -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:endColor="#D97C3AED"
+                android:startColor="#D9B45CFF" />
+            <corners android:radius="100dp" />
+        </shape>
+    </item>
+
+    <!-- Vệt phản chiếu: sáng ở mép trên, mờ dần xuống giữa -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#10FFFFFF"
+                android:endColor="#00FFFFFF"
+                android:startColor="#66FFFFFF" />
+            <corners android:radius="100dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#80FFFFFF" />
+        </shape>
+    </item>
+</layer-list>
